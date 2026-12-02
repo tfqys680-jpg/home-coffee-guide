@@ -10,8 +10,9 @@
 | --- | --- |
 | `site.json` | サイト名・URL・説明・カテゴリなどの設定（独自ドメインに移るときは `base_url` を変更） |
 | `content/articles/*.json` | 記事の中身（ここが正。HTMLはここから生成） |
-| `tools/site/build.py` | 記事JSONからトップ・記事・sitemap などを生成 |
-| `tools/site/check.py` | 生成後のサイトの検証（リンク切れ・重複タイトル・構造化データ・禁止表現） |
+| `tools/site/build.py` | 記事JSONからトップ・記事・sitemap などを生成（GA4 計測用の data 属性も出す） |
+| `tools/site/check.py` | 生成後のサイトの検証（リンク切れ・重複タイトル・構造化データ・禁止表現・計測属性） |
+| `js/main.js` | メニュー、図解動画の自動再生、GA4 の計測（coffee_v2）。テストは `tools/site/tests/test_main_js.js`（Node） |
 | `tools/auto-publish/` | 自動記事パイプライン（プロンプト・設定・テスト） |
 | `tools/quality/` | 記事の品質ゲート（`article_quality.py`）と、その見本原稿・テスト |
 | `tools/media/` | 記事ごとのアイキャッチ・SNS共有用の画像・図解動画を作る（`make_media.py`。Pillow・ffmpeg・日本語フォントが必要）と、その決まり（`media_spec.py`） |
@@ -72,9 +73,55 @@
 | --- | --- | --- |
 | `affiliate.amazon_tag` | Amazonアソシエイトのトラッキング ID（例: `xxxx-22`） | 「Amazonで探す」がアフィリエイトリンクになり、記事に PR 表記、免責ページにアソシエイトの表記が出る |
 | `affiliate.rakuten_affiliate_id` | 楽天アフィリエイト ID | 「楽天市場で探す」がアフィリエイトリンクになる |
-| `ga_id` | GA4 の測定 ID（`G-` で始まる） | 滞在時間（エンゲージメント時間）と、`affiliate_click`（ショップ・項目・位置）、`video_start`・`video_complete` のイベントを記録 |
+| `ga_id` | GA4 の測定 ID（`G-` で始まる） | 滞在時間（エンゲージメント時間）と、記事・商品リンク・動画のイベント（下の「GA4 の計測（coffee_v2）」）を記録 |
 
 ID を入れたら `python3 tools/site/build.py` → `bash tools/verify.sh` → PR。空のうちはボタンが通常の検索結果を開くだけで、収益は発生しない。
+
+### GA4 の計測（coffee_v2）
+
+GA4 で分かるのは「記事を見た → 動画を再生した → 商品の検索リンクへ移った」までのサイト内の行動。注文・発送・確定報酬は Amazon・楽天のレポートを正とし、GA4 のクリックを購入・成約と呼ばない（`purchase` や売上の `value` は送らない）。
+
+**計測用の ID（記事JSON・任意）**: `products[].id` と `shopping[].id`（半角英小文字・数字・ハイフン、2〜48字、記事内で重複なし）。表示名を変えたり並べ替えたりしても集計が続くよう、公開中の記事には付けておく。同じ商品は別の記事でも同じ id にする（id が同じで商品名・メーカーが違うと build が止まる）。id のない項目（自動記事など）は検索語から `q-xxxxxxxxxx` を作るため、検索語を変えると別の項目として数えられる。本文・出典・商品の説明は計測のために変えない。
+
+**HTML の属性（build.py が出力）**: 記事 `data-article-id`、商品リンク `data-content-item-id`（`product:<id>` / `search:<id>`）・`data-item-type`（`product` / `category_search`）・`data-slot`（`middle` / `end`）・`data-link-id`（`<slot>:<content_item_id>:<shop>`）。既存の `data-shop`・`data-item`・`data-placement`（`product`＝中ほどの商品例、`middle`＝中ほどの種類検索、`end`＝末尾）とリンクの URL・`rel`・`target` は変えていない。動画は計測対象 `data-analytics-video`（`<slug>:explainer`、`hand-drip-taste-adjustment:brew-demo`）と自動再生 `data-play-in-view` を分け、手動専用の動画も数える。動画の下に補助の「動画を再生」ボタンを置く（標準コントロールも残す）。
+
+| イベント | 送る条件（重複の抑え方） | 主なパラメータ |
+| --- | --- | --- |
+| `article_view` | 記事ページの読み込みごとに1回 | `article_id` |
+| `affiliate_impression` | リンクの50%以上が前面タブで連続1秒見えたとき。link_id ごとにページ内1回。1秒より前に押されたら、クリックの直前に `impression_reason=interaction` で送る | リンク共通、`video_state`（露出時に固定）、`impression_reason`（`viewport` / `interaction`） |
+| `affiliate_click` | リンクの操作ごと（左クリック・タップ・Enter・中クリック） | 既存の `shop`・`item`・`placement`・`link_url` ＋リンク共通、`video_state`（クリック時点） |
+| `affiliate_first_click` | link_id ごとにページ内の最初のクリックだけ | リンク共通、`video_state`・`impression_reason`（露出時に固定した値） |
+| `article_affiliate_click` | 記事内で最初の商品リンクのクリックだけ | `article_id` |
+| `video_start` | 最初に実際に再生が始まったとき（`playing`）。video_id ごとにページ内1回 | `video_id`、`play_origin`、`video_title`、`video_provider=html5` |
+| `video_manual_start` | 補助の再生ボタンからの再生が始まったのを初めて確かめたとき（自動再生の後も含む）。video_id ごとに1回 | `video_id`、`play_origin` |
+| `video_engaged` | 前面タブ・動画の60%以上が見えている・再生中に進んだ時間が動画の長さの50%に初めて届いたとき。1回 | `video_id`、`play_origin`、`manual_engaged`（`yes` / `no`） |
+| `video_complete` | `video_start` 済みの動画の最初の `ended` だけ | `video_id`、`play_origin`、`manual_engaged`、`watched_percent` |
+
+- リンク共通＝`article_id`・`shop`・`item`・`content_item_id`・`item_type`・`placement`・`slot`・`link_id`。全イベントに `measurement_version=coffee_v2` と `article_id` を付ける（これがないイベントは移行前の legacy として分ける。過去分を推測で補わない）。
+- `play_origin`: `auto`（画面に入ったときの自動再生）・`manual`（補助の再生ボタン）・`unknown`（契機を確かめられない再生）。最初の契機を固定し、後から書き換えない。自動再生の後にボタンで再生したら `play_origin=auto` のまま `video_manual_start` を送る。
+- `video_state`: `none`（まだどの動画も再生していない）・`auto_started`・`auto_engaged`・`manual_started`・`manual_engaged`・`unknown`。動画が複数あるときは関与の強いほう（manual_engaged ＞ manual_started ＞ auto_engaged ＞ auto_started ＞ unknown ＞ none）。`none` には「リンク露出の時点ではまだ再生していない」閲覧も入る。
+- 実視聴時間には、停止・バッファ・非表示タブ・画面外（60%未満）の時間とシークの跳びを足さない。`ended` は終端に達したという意味で、シークで飛んでも起きる（`watched_percent` で区別する）。一時停止→再開、バッファからの復帰、再視聴では `video_start`・`video_complete` を増やさない。
+- 戻る・再読み込み・別タブは新しいページ閲覧。BFCache から戻ったとき（`pageshow` の `persisted`）はリスナーを付け直さず、ページ閲覧ごとの状態だけ新しくして `article_view` を送る。ページをまたぐ重複の抑制に localStorage・Cookie は使わない。永続的な追跡IDや個人情報は送らない（`page_instance_id`・`play_id` は今回は入れていない）。
+- 計測は送信の失敗・gtag がない・広告ブロックでもリンクの移動や動画の操作を止めない（`preventDefault` や待ち時間を入れない）。
+
+**unknown が残る操作・計測の保証外**
+
+- 動画の標準コントロール（再生ボタン・キーボード・iPhone のネイティブ再生）での再生は、音量・シーク・停止との区別ができないため `unknown`（自動再生の後なら手動の再生として数えない）。手動の再生率は、補助ボタンで確かめられた分だけの下限。
+- 右クリックメニューの「新しいタブで開く」、長押しメニューからのリンクの開き方、main.js の読み込み前の操作は数えない。
+- IntersectionObserver がないブラウザーでは自動再生と `viewport` の露出を送らない（クリック時の `interaction` の露出・クリック・手動再生は送る）。動きを減らす設定・データ節約時も自動再生しない。
+- 広告ブロック・Cookie の拒否・gtag の読み込み失敗で送られないイベントがある。全訪問の完全な計測ではない。
+- `affiliate_impression` はこのサイト独自の「リンク接触」の定義で、広告の公式なビューアビリティ基準ではない。
+
+**確認したこと（ローカル）**: `node tools/site/tests/test_main_js.js`（gtag をスタブして main.js を実行し、イベントの中身と回数を確かめる。依存パッケージなし。verify.sh でも実行）と `tools/site/tests/test_build.py`。実機（iPhone Safari など）と GA4 での受信は別に確かめる。
+
+**GA4 の設定（運営者が行う。コードからは変更しない）**
+
+1. 管理 → データストリームで、ウェブストリームの測定 ID が `site.json` の `ga_id` と同じこと、サイトURL・タイムゾーン・内部／開発トラフィックのフィルタ・拡張計測の設定を確かめて記録する（プロパティ ID は測定 ID と別。推測しない）。
+2. 管理 → データの表示 → カスタム定義 → カスタムディメンションを作る（範囲はすべて「イベント」、編集者以上の権限が必要）: 記事ID `article_id`／ショップ `shop`／既存項目名 `item`／商品・検索条件ID `content_item_id`／リンク種別 `item_type`／既存掲載区分 `placement`／掲載位置 `slot`／リンクID `link_id`／動画ID `video_id`／初回再生契機 `play_origin`／露出時動画状態 `video_state`／手動関与 `manual_engaged`／露出契機 `impression_reason`／計測版 `measurement_version`。`video_title`・`video_provider` は標準のディメンションを使う。`link_url` の全文は登録しない。`watched_percent` は最初はデバッグ用（平均を常に見るならイベント範囲のカスタム指標を別に登録）。登録前のイベントにはさかのぼって値が付かない。
+3. Tag Assistant で自分の端末だけデバッグを有効にし、DebugView でイベント名・パラメータ・順序・重複を確かめる（ネットワークで送れたことだけでは受信の合格にしない。`debug_mode` を本番の全員に付けない）。通常モードでもリアルタイムで確かめ、24〜48時間後に探索でカスタムの値を確かめる。
+4. 探索のデータ保持期間を確かめる（月ごとの比較に足りなければ14か月を検討。変えるかは運営者が決める）。`affiliate_click` をキーイベントにしている場合も「外部リンクへの移動」として扱い、購入・成約率と呼ばない。拡張計測の動画（YouTube 用）と外部リンクのクリックはこの計測の代わりにならず、独自の `affiliate_click` と合算しない。
+5. 集計の例: 記事リンク移動率＝`article_affiliate_click ÷ article_view`、商品・位置別のCTR＝`affiliate_first_click ÷ affiliate_impression`（article_id＋content_item_id＋shop、slot＋item_type で分ける）、リンク露出率＝`affiliate_impression ÷ article_view`、動画開始率＝`video_start ÷ article_view`、手動再生率（下限）＝`video_manual_start ÷ article_view`、動画終端到達率＝`video_complete ÷ video_start`、動画関与率＝`video_engaged ÷ video_start`。期間・記事・計測版をそろえ、分母0は「算出不可」。CTR が100%を超えたら丸めずに計測の不整合として調べる。探索の表は CSV に出して割り算する。動画と購入の因果は結論しない。
+6. Amazon・楽天の報酬は、共通の識別子と集計の単位が対応する範囲だけ突き合わせる。今の Amazon のリンクは共通のトラッキング ID なので記事別の売上は確定できない（未発行の ID をリンクに付けたり既存の ID を推測で変えたりしない）。GA4 の `content_item_id`（案内した商品の例・検索条件）と、実際に買われた商品は別物として扱う。
 
 ## 記事の品質ゲート
 
@@ -140,3 +187,5 @@ Settings → Actions → General → Workflow permissions で「Read and write p
 ```
 bash tools/verify.sh
 ```
+
+Python 3・Pillow・ffmpeg・日本語フォント（fonts-noto-cjk）と、JS のテスト用に Node 18 以上が必要。

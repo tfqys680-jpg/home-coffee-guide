@@ -231,10 +231,65 @@ def shop_links(site, query):
     return [("amazon", "Amazonで探す", amazon), ("rakuten", "楽天市場で探す", rakuten)]
 
 
-def shop_anchor(site, shop, label, url, item_label, placement, cls):
+MEASUREMENT_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")  # 計測用の固定ID（記事JSONの products[].id / shopping[].id）
+
+
+class MeasurementIdError(ValueError):
+    pass
+
+
+def content_item_id(kind, it):
+    """GA4 の content_item_id。表示文や並び順が変わっても同じ値になるよう、記事JSONの id を使う。
+    id のない項目（自動記事など）は検索語から作る（検索語を変えると変わる。固定したいときは id を足す）。"""
+    prefix = "product" if kind == "product" else "search"
+    if it.get("id") is not None:
+        return f"{prefix}:{it['id']}"
+    return f"{prefix}:q-{hashlib.sha1(str(it.get('query', '')).encode('utf-8')).hexdigest()[:10]}"
+
+
+def measurement_id_errors(slug, a):
+    """products[].id / shopping[].id の形式と記事内の重複を確かめる（任意項目。ある場合だけ）。"""
+    errors = []
+    for key in ("products", "shopping"):
+        seen = set()
+        for i, it in enumerate(a.get(key) or []):
+            if "id" not in it:
+                continue
+            v = it["id"]
+            if not (isinstance(v, str) and 2 <= len(v) <= 48 and MEASUREMENT_ID.fullmatch(v)):
+                errors.append(f"{slug}: {key}[{i}].id は2〜48字の半角英小文字・数字・ハイフンにする（{v!r}）")
+            elif v in seen:
+                errors.append(f"{slug}: {key}[{i}].id「{v}」が記事内で重複している")
+            seen.add(v)
+    return errors
+
+
+def check_measurement_ids(items):
+    errors = []
+    products = {}
+    for it in items:
+        a = it["article"]
+        errors += measurement_id_errors(it["slug"], a)
+        for p in a.get("products") or []:
+            if isinstance(p.get("id"), str):
+                key = (p.get("maker"), p.get("name"))
+                prev = products.setdefault(p["id"], (key, it["slug"]))
+                if prev[0] != key:
+                    errors.append(f"{it['slug']}: products の id「{p['id']}」が {prev[1]} の別の商品（{prev[0][0]} {prev[0][1]}）と同じ")
+    if errors:
+        raise MeasurementIdError("計測用ID（id）の誤り:\n" + "\n".join(errors))
+
+
+def shop_anchor(site, shop, label, url, item_label, placement, cls, measure=None):
+    """measure: GA4 の coffee_v2 計測用（slot・item_type・content_item_id）。既存の data-item / data-placement は互換のため残す。"""
     rel_attr = "sponsored noopener" if is_affiliate(site) else "noopener"
+    extra = ""
+    if measure:
+        slot, item_type, cid = measure
+        extra = (f' data-content-item-id="{e(cid)}" data-item-type="{item_type}" data-slot="{slot}"'
+                 f' data-link-id="{e(f"{slot}:{cid}:{shop}")}"')
     return (f'<a class="{cls}" href="{e(url)}" rel="{rel_attr}" target="_blank" data-shop="{shop}" '
-            f'data-item="{e(item_label)}" data-placement="{placement}">{label}</a>')
+            f'data-item="{e(item_label)}" data-placement="{placement}"{extra}>{label}</a>')
 
 
 def render_products(site, a):
@@ -247,7 +302,8 @@ def render_products(site, a):
         label = f'{p["maker"]} {p["name"]}'
         model = f'<span class="prod-model">{e(p["model"])}</span>' if p.get("model") else ""
         facts = "".join(f"<li>{e(f)}</li>" for f in p["facts"])
-        links = "".join(shop_anchor(site, shop, text, url, label, "product", f"shop-btn shop-{shop}")
+        measure = ("middle", "product", content_item_id("product", p))
+        links = "".join(shop_anchor(site, shop, text, url, label, "product", f"shop-btn shop-{shop}", measure)
                         for shop, text, url in shop_links(site, p["query"]))
         src = p["source"]
         cards.append(
@@ -264,16 +320,19 @@ def render_shop(site, a, placement="middle"):
         return ""
     pr = '<span class="shop-pr">PR</span>' if is_affiliate(site) else ""
     if placement == "end":
-        prod_items = [{"label": f'{p["maker"]} {p["name"]}', "query": p["query"]} for p in a.get("products") or []]
-        items = prod_items + items
+        # 末尾も商品の例（product）と種類の検索（category_search）の区別を保つ
+        prod_items = [{"label": f'{p["maker"]} {p["name"]}', "query": p["query"], "type": "product",
+                       "cid": content_item_id("product", p)} for p in a.get("products") or []]
+        items = prod_items + [{**it, "type": "category_search", "cid": content_item_id("search", it)} for it in items]
         lis = "".join(
             f'<li><span class="shop-mini-label">{e(plain(it["label"]))}</span><span class="shop-mini-links">'
-            + "".join(shop_anchor(site, shop, label, url, plain(it["label"]), "end", "shop-mini-link")
+            + "".join(shop_anchor(site, shop, label, url, plain(it["label"]), "end", "shop-mini-link", ("end", it["type"], it["cid"]))
                       for shop, label, url in shop_links(site, it["query"])) + "</span></li>" for it in items)
         return f'<aside class="shop-mini" aria-label="この記事の道具を探す">{pr}<p class="shop-mini-head">この記事の道具を探す</p><ul>{lis}</ul></aside>'
     lis = "".join(
         f'<li class="shop-item"><p class="shop-name">{e(plain(it["label"]))}</p><p class="shop-reason">{inline(it["reason"])}</p>'
-        '<p class="shop-links">' + "".join(shop_anchor(site, shop, label, url, plain(it["label"]), placement, f"shop-btn shop-{shop}")
+        '<p class="shop-links">' + "".join(shop_anchor(site, shop, label, url, plain(it["label"]), placement, f"shop-btn shop-{shop}",
+                                                       ("middle", "category_search", content_item_id("search", it)))
                                            for shop, label, url in shop_links(site, it["query"])) + "</p></li>" for it in items)
     fine_products = ("商品の例は、記事の条件に合うものをメーカーの公開情報で確かめて載せています。"
                      if a.get("products") else "")
@@ -300,7 +359,13 @@ def render_diagram(a):
             f'<p class="dg-title" id="diagram-title">{e(plain(dg["title"]))}</p><ol class="dg-items">{"".join(lis)}</ol>{cap}</figure>')
 
 
-def render_explainer(a, media, rel):
+def video_play_button(video_html_id):
+    """計測で「手動の再生」と確かめられる補助ボタン。動画の標準コントロールはそのまま残す（main.js が文言を切り替える）。"""
+    return (f'<p class="video-actions"><button type="button" class="video-play" data-video-play="{video_html_id}" '
+            f'aria-controls="{video_html_id}">動画を再生</button></p>')
+
+
+def render_explainer(a, media, rel, slug):
     v = a.get("visual") or {}
     dg = v.get("diagram")
     if not (media and dg and "explainer.mp4" in media.get("files", [])):
@@ -312,9 +377,10 @@ def render_explainer(a, media, rel):
     return f"""<section class="explainer" id="explainer" aria-labelledby="explainer-title">
 <h2 id="explainer-title">動画で見る：{e(plain(dg["title"]))}</h2>
 <figure class="explainer-film">
-<video controls muted playsinline preload="none" width="1280" height="720" poster="{base}explainer-poster.webp" data-play-in-view aria-label="{e(plain(dg["title"]))}の図解動画（音声なし）">
+<video controls muted playsinline preload="none" id="video-explainer" width="1280" height="720" poster="{base}explainer-poster.webp" data-play-in-view data-analytics-video="{e(slug)}:explainer" aria-label="{e(plain(dg["title"]))}の図解動画（音声なし）">
 <source src="{base}explainer.mp4" type="video/mp4">このブラウザーでは動画を再生できません。下の文字版をお読みください。
 </video>
+{video_play_button("video-explainer")}
 <figcaption>音声のない約{secs}秒の図解です。内容は下の文字版と同じです。</figcaption>
 </figure>
 <details class="faq transcript"><summary>動画を文章で読む</summary><ol>{steps}</ol></details>
@@ -347,10 +413,11 @@ def render_brew_media(rel):
     <li><span class="diagram-index" aria-hidden="true">03</span><strong>フィルター</strong><span>器具に合う紙を基準に。素材を比べるときは、挽き目や注ぎ方をそろえる。</span></li>
   </ol>
   <figure class="brew-film">
-    <video controls playsinline preload="none" width="1280" height="720" poster="{media}brew-pour-demo-poster.webp" aria-label="ハンドドリップで抽出時間を記録する方法の図解動画">
+    <video controls playsinline preload="none" id="video-brew-demo" width="1280" height="720" poster="{media}brew-pour-demo-poster.webp" data-analytics-video="{BREW_FEATURE}:brew-demo" aria-label="ハンドドリップで抽出時間を記録する方法の図解動画">
       <source src="{media}brew-pour-demo.mp4" type="video/mp4">
       このブラウザーでは動画を再生できません。下の説明をお読みください。
     </video>
+    {video_play_button("video-brew-demo")}
     <figcaption>蒸らしから抽出の終わりまでを計る、無音の図解です。動画の経過秒数は抽出の目安ではありません。</figcaption>
   </figure>
   <details class="faq"><summary>動画を文章で読む</summary>
@@ -402,7 +469,7 @@ def render_article(site, item, by_slug):
     if feature_html:
         toc = '<li><a href="#brew-studio-title">図と動画で見る</a></li>' + toc
     diagram_html = render_diagram(a)
-    explainer_html = render_explainer(a, media, "../../")
+    explainer_html = render_explainer(a, media, "../../", slug)
     n_sec = len(a["sections"])
     video_after = 1 if n_sec > 2 else n_sec
     shop_after = max(video_after + 1, min(n_sec, round(n_sec * 0.6)))
@@ -460,7 +527,7 @@ def render_article(site, item, by_slug):
                if a.get("shopping") and is_affiliate(site) else "")
     body = f"""<div class="wrap article-wrap">
 <nav class="breadcrumb" aria-label="パンくずリスト"><ol>{"".join(f'<li><a href="{h}">{e(n)}</a></li>' if h else f'<li>{e(n)}</li>' for n, _, h in crumbs)}</ol></nav>
-<article class="article">
+<article class="article" data-article-id="{e(slug)}">
 <h1>{e(a["title"])}</h1>
 <p class="meta">公開日：{jp_date(date)}　最終更新日：{jp_date(modified)}　作成：{e(site["author"])}（生成AI）{byline_extra}</p>
 {eyecatch_html}{pr_note}
@@ -635,6 +702,7 @@ def p(t):
 def build():
     site = load_site()
     items = load_articles()
+    check_measurement_ids(items)  # 計測用IDが壊れていたら何も書き出さずに止める
     by_slug = {it["slug"]: it for it in items}
     out = {"index.html": render_index(site, items)}
     out["about.html"] = static_page(site, "運営者情報", "about.html", [
@@ -691,4 +759,7 @@ def build():
 
 
 if __name__ == "__main__":
-    print(f"built {build()} articles")
+    try:
+        print(f"built {build()} articles")
+    except MeasurementIdError as err:
+        raise SystemExit(str(err))

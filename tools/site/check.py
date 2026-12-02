@@ -67,6 +67,31 @@ EXPECTED_SIZE = {"eyecatch.webp": (1200, 675), "eyecatch-640.webp": (640, 360), 
                  "explainer-poster.webp": (1280, 720)}
 
 
+SHOP_ANCHOR = re.compile(r'<a [^>]*data-shop="[^"]*"[^>]*>')
+DATA_ATTR = re.compile(r'(data-[a-z-]+)="([^"]*)"')
+
+
+def measurement_errors(rel, src, slug):
+    """GA4 計測（coffee_v2）の属性。リンクごとの slot・種別・固定ID と、記事内で一意の link_id、計測対象の動画。"""
+    errors = []
+    if f'data-article-id="{slug}"' not in src:
+        errors.append(f"{rel}: 記事ID（data-article-id）がない")
+    seen = set()
+    for tag in SHOP_ANCHOR.findall(src):
+        d = dict(DATA_ATTR.findall(tag))
+        link_id = d.get("data-link-id", "")
+        if (d.get("data-slot") not in ("middle", "end") or d.get("data-item-type") not in ("product", "category_search")
+                or not re.fullmatch(r"(product|search):[a-z0-9-]+", d.get("data-content-item-id", ""))
+                or link_id != f'{d.get("data-slot")}:{d.get("data-content-item-id")}:{d.get("data-shop")}'):
+            errors.append(f"{rel}: 商品リンクの計測属性（slot・item_type・content_item_id・link_id）が正しくない: {link_id or d.get('data-item')}")
+        elif link_id in seen:
+            errors.append(f"{rel}: link_id「{link_id}」が重複している")
+        seen.add(link_id)
+    if f'data-analytics-video="{slug}:explainer"' not in src:
+        errors.append(f"{rel}: 図解動画に計測用の video_id（data-analytics-video）がない")
+    return errors
+
+
 def article_media_errors(rel, src, item, site):
     """記事ページの見た目と導線（滞在時間と商品ページへの移動のための必須要素）。"""
     errors = []
@@ -110,6 +135,7 @@ def article_media_errors(rel, src, item, site):
         errors.append(f"{rel}: 図解動画のファイルを参照していない")
     if src.count('data-shop="') < 4:
         errors.append(f"{rel}: 商品の検索リンクが少ない（記事中と記事末で各2件以上）")
+    errors += measurement_errors(rel, src, slug)
     if not (item.get("operator") or {}).get("photos") and f'{base}og.jpg"' not in src:
         errors.append(f"{rel}: SNS共有用の画像（og:image）が記事の og.jpg になっていない")
     aff = site.get("affiliate") or {}

@@ -351,6 +351,10 @@ a { text-underline-offset: .25em; }
 .explainer-film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #ece6dc; }
 .explainer-film figcaption { font-size: .78rem; color: var(--muted); margin-top: .5rem; }
 .transcript ol { margin: 8px 0 0; padding-left: 1.4em; font-size: .92rem; }
+/* 補助の再生ボタン（動画の標準コントロールは残す。計測で手動の再生と確かめるため） */
+.video-actions { margin: 8px 0 0; }
+.video-play { min-height: 44px; padding: 0 18px; font: inherit; font-size: .88rem; font-weight: 700; color: var(--bean); background: #fff; border: 1px solid var(--roast); cursor: pointer; }
+.video-play:hover { background: #f4f1ea; }
 
 /* shop links */
 .shop { position: relative; margin: 44px 0; padding: 26px clamp(18px, 3.5vw, 30px) 20px; border: 1px solid var(--line); background: #fff; }
