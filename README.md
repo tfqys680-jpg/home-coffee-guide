@@ -95,11 +95,13 @@ GA4 で分かるのは「記事を見た → 動画を再生した → 商品の
 | `video_start` | 最初に実際に再生が始まったとき（`playing`）。video_id ごとにページ内1回 | `video_id`、`play_origin`、`video_title`、`video_provider=html5` |
 | `video_manual_start` | 補助の再生ボタンからの再生が始まったのを初めて確かめたとき（自動再生の後も含む）。video_id ごとに1回 | `video_id`、`play_origin` |
 | `video_engaged` | 前面タブ・動画の60%以上が見えている・再生中に進んだ時間が動画の長さの50%に初めて届いたとき。1回 | `video_id`、`play_origin`、`manual_engaged`（`yes` / `no`） |
+| `video_manual_engaged` | 補助ボタンで始めた再生中の実視聴だけで動画尺の50%に初めて届いたとき。自動再生分は足さず、video_id ごとに1回 | `video_id`、`play_origin`、`manual_engaged=yes` |
 | `video_complete` | `video_start` 済みの動画の最初の `ended` だけ | `video_id`、`play_origin`、`manual_engaged`、`watched_percent` |
 
 - リンク共通＝`article_id`・`shop`・`item`・`content_item_id`・`item_type`・`placement`・`slot`・`link_id`。全イベントに `measurement_version=coffee_v2` と `article_id` を付ける（これがないイベントは移行前の legacy として分ける。過去分を推測で補わない）。
 - `play_origin`: `auto`（画面に入ったときの自動再生）・`manual`（補助の再生ボタン）・`unknown`（契機を確かめられない再生）。最初の契機を固定し、後から書き換えない。自動再生の後にボタンで再生したら `play_origin=auto` のまま `video_manual_start` を送る。
 - `video_state`: `none`（まだどの動画も再生していない）・`auto_started`・`auto_engaged`・`manual_started`・`manual_engaged`・`unknown`。動画が複数あるときは関与の強いほう（manual_engaged ＞ manual_started ＞ auto_engaged ＞ auto_started ＞ unknown ＞ none）。`none` には「リンク露出の時点ではまだ再生していない」閲覧も入る。
+- `manual_started` は補助ボタンでの再生開始を確認しただけの状態。`manual_engaged` は、その方法で実際に再生した時間だけで動画尺の50%に達した状態。自動再生が先に50%へ達しても手動達成は別イベントで記録する。`video_engaged` と `video_complete` の `manual_engaged` は各イベントの時点で固定し、後から更新しない。停止後に標準コントロールで再開した分は手動視聴には足さない。
 - 実視聴時間には、停止・バッファ・非表示タブ・画面外（60%未満）の時間とシークの跳びを足さない。`ended` は終端に達したという意味で、シークで飛んでも起きる（`watched_percent` で区別する）。一時停止→再開、バッファからの復帰、再視聴では `video_start`・`video_complete` を増やさない。
 - 戻る・再読み込み・別タブは新しいページ閲覧。BFCache から戻ったとき（`pageshow` の `persisted`）はリスナーを付け直さず、ページ閲覧ごとの状態だけ新しくして `article_view` を送る。ページをまたぐ重複の抑制に localStorage・Cookie は使わない。永続的な追跡IDや個人情報は送らない（`page_instance_id`・`play_id` は今回は入れていない）。
 - 計測は送信の失敗・gtag がない・広告ブロックでもリンクの移動や動画の操作を止めない（`preventDefault` や待ち時間を入れない）。
@@ -120,7 +122,7 @@ GA4 で分かるのは「記事を見た → 動画を再生した → 商品の
 2. 管理 → データの表示 → カスタム定義 → カスタムディメンションを作る（範囲はすべて「イベント」、編集者以上の権限が必要）: 記事ID `article_id`／ショップ `shop`／既存項目名 `item`／商品・検索条件ID `content_item_id`／リンク種別 `item_type`／既存掲載区分 `placement`／掲載位置 `slot`／リンクID `link_id`／動画ID `video_id`／初回再生契機 `play_origin`／露出時動画状態 `video_state`／手動関与 `manual_engaged`／露出契機 `impression_reason`／計測版 `measurement_version`。`video_title`・`video_provider` は標準のディメンションを使う。`link_url` の全文は登録しない。`watched_percent` は最初はデバッグ用（平均を常に見るならイベント範囲のカスタム指標を別に登録）。登録前のイベントにはさかのぼって値が付かない。
 3. Tag Assistant で自分の端末だけデバッグを有効にし、DebugView でイベント名・パラメータ・順序・重複を確かめる（ネットワークで送れたことだけでは受信の合格にしない。`debug_mode` を本番の全員に付けない）。通常モードでもリアルタイムで確かめ、24〜48時間後に探索でカスタムの値を確かめる。
 4. 探索のデータ保持期間を確かめる（月ごとの比較に足りなければ14か月を検討。変えるかは運営者が決める）。`affiliate_click` をキーイベントにしている場合も「外部リンクへの移動」として扱い、購入・成約率と呼ばない。拡張計測の動画（YouTube 用）と外部リンクのクリックはこの計測の代わりにならず、独自の `affiliate_click` と合算しない。
-5. 集計の例: 記事リンク移動率＝`article_affiliate_click ÷ article_view`、商品・位置別のCTR＝`affiliate_first_click ÷ affiliate_impression`（article_id＋content_item_id＋shop、slot＋item_type で分ける）、リンク露出率＝`affiliate_impression ÷ article_view`、動画開始率＝`video_start ÷ article_view`、手動再生率（下限）＝`video_manual_start ÷ article_view`、動画終端到達率＝`video_complete ÷ video_start`、動画関与率＝`video_engaged ÷ video_start`。期間・記事・計測版をそろえ、分母0は「算出不可」。CTR が100%を超えたら丸めずに計測の不整合として調べる。探索の表は CSV に出して割り算する。動画と購入の因果は結論しない。
+5. 集計の例: 記事リンク移動率＝`article_affiliate_click ÷ article_view`、商品・位置別のCTR＝`affiliate_first_click ÷ affiliate_impression`（article_id＋content_item_id＋shop、slot＋item_type で分ける）、リンク露出率＝`affiliate_impression ÷ article_view`、動画開始率＝`video_start ÷ article_view`、動画別の手動再生率（下限）＝`video_manual_start ÷ article_view`、手動開始から半分以上の実視聴に達した割合＝`video_manual_engaged ÷ video_manual_start`（同じ動画・ページ閲覧単位）、動画終端到達率＝`video_complete ÷ video_start`、動画関与率＝`video_engaged ÷ video_start`。期間・記事・計測版をそろえ、分母0は「算出不可」。CTR が100%を超えたら丸めずに計測の不整合として調べる。探索の表は CSV に出して割り算する。動画と購入の因果は結論しない。
 6. Amazon・楽天の報酬は、共通の識別子と集計の単位が対応する範囲だけ突き合わせる。今の Amazon のリンクは共通のトラッキング ID なので記事別の売上は確定できない（未発行の ID をリンクに付けたり既存の ID を推測で変えたりしない）。GA4 の `content_item_id`（案内した商品の例・検索条件）と、実際に買われた商品は別物として扱う。
 
 ## 記事の品質ゲート

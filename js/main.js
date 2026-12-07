@@ -71,17 +71,20 @@
     rec.origin = null;          // auto / manual / unknown（最初の実再生の契機。後から書き換えない）
     rec.started = false;
     rec.manualStarted = false;  // 明示的な再生ボタンからの再生を確かめた
+    rec.manualActive = false;   // 補助ボタンで始まった今回の再生区間だけ
+    rec.manualWatched = 0;       // 実視聴のうち、明示的な手動再生で進んだ秒数
+    rec.manualEngaged = false;
+    rec.buffering = false;
     rec.engaged = false;
     rec.completed = false;
     rec.watched = 0;            // 前面・60%以上表示・再生中に進んだ秒数（シーク・停止・バッファ・非表示は数えない）
-    rec.base = null;            // {media, wall, countable}
+    rec.base = null;            // {media, wall, manual, countable}
   }
 
   function videoState(rec) {
     if (!rec.started) { return 'none'; }
-    if (rec.manualStarted) { return rec.engaged ? 'manual_engaged' : 'manual_started'; }
+    if (rec.manualStarted) { return rec.manualEngaged ? 'manual_engaged' : 'manual_started'; }
     if (rec.origin === 'auto') { return rec.engaged ? 'auto_engaged' : 'auto_started'; }
-    if (rec.origin === 'manual') { return rec.engaged ? 'manual_engaged' : 'manual_started'; }
     return 'unknown';
   }
 
@@ -128,18 +131,28 @@
       var dm = media - b.media;
       var dw = (t - b.wall) / 1000;
       var rate = Math.max(1, Number(v.playbackRate) || 1);
-      if (dm > 0 && dm <= dw * rate + 0.35) { rec.watched += dm; }
+      if (dm > 0 && dm <= dw * rate + 0.35) {
+        rec.watched += dm;
+        if (b.manual) { rec.manualWatched += dm; }
+      }
     }
-    rec.base = { media: media, wall: t, countable: ok && !v.paused && !v.ended && !v.seeking };
+    rec.base = { media: media, wall: t, manual: rec.manualActive,
+                 countable: rec.started && ok && !rec.buffering && !v.paused && !v.ended && !v.seeking };
     checkEngaged(rec);
   }
 
   function checkEngaged(rec) {
     var d = Number(rec.el.duration);
-    if (!rec.started || rec.engaged || !(d > 0) || !isFinite(d)) { return; }
-    if (rec.watched >= d * 0.5) {
+    if (!rec.started || !(d > 0) || !isFinite(d)) { return; }
+    var reachedManual = !rec.manualEngaged && rec.manualWatched >= d * 0.5;
+    if (reachedManual) { rec.manualEngaged = true; }
+    if (!rec.engaged && rec.watched >= d * 0.5) {
       rec.engaged = true;
-      track('video_engaged', params(extend(videoBase(rec), { manual_engaged: rec.manualStarted ? 'yes' : 'no' })));
+      track('video_engaged', params(extend(videoBase(rec), { manual_engaged: rec.manualEngaged ? 'yes' : 'no' })));
+    }
+    // 先に自動再生で全体のしきい値に達していても、手動の達成を独立して記録する
+    if (reachedManual) {
+      track('video_manual_engaged', params(extend(videoBase(rec), { manual_engaged: 'yes' })));
     }
   }
 
@@ -187,26 +200,40 @@
           rec.origin = intent || 'unknown';
           track('video_start', params(extend(videoBase(rec), { video_title: rec.title, video_provider: 'html5' })));
         }
-        if (intent === 'manual' && !rec.manualStarted) {
-          rec.manualStarted = true;
-          track('video_manual_start', params(extend(videoBase(rec), { video_title: rec.title, video_provider: 'html5' })));
+        rec.buffering = false;
+        if (intent === 'manual') {
+          rec.base = null; // 手動開始前の区間を持ち越さない
+          rec.manualActive = true;
+          if (!rec.manualStarted) {
+            rec.manualStarted = true;
+            track('video_manual_start', params(extend(videoBase(rec), { video_title: rec.title, video_provider: 'html5' })));
+          }
         }
         flush(rec);
       }
       updateButtons(rec);
     }));
     ['timeupdate', 'pause', 'waiting', 'seeking', 'seeked', 'ratechange'].forEach(function (t) {
-      v.addEventListener(t, safe(function () { if (rec.measured) { flush(rec); } updateButtons(rec); }));
+      v.addEventListener(t, safe(function () {
+        if (rec.measured) {
+          if (t === 'waiting') { rec.buffering = true; }
+          if (t === 'seeking' || t === 'seeked') { rec.base = null; }
+          flush(rec);
+          if (t === 'pause') { rec.manualActive = false; }
+        }
+        updateButtons(rec);
+      }));
     });
     v.addEventListener('ended', safe(function () {
       if (rec.measured) {
         flush(rec);
+        rec.manualActive = false;
         if (rec.started && !rec.completed) {
           rec.completed = true;
           var d = Number(v.duration);
           var pct = d > 0 && isFinite(d) ? Math.min(100, Math.round(rec.watched / d * 100)) : 0;
           track('video_complete', params(extend(videoBase(rec), {
-            manual_engaged: rec.manualStarted ? 'yes' : 'no', watched_percent: pct })));
+            manual_engaged: rec.manualEngaged ? 'yes' : 'no', watched_percent: pct })));
         }
       }
       updateButtons(rec);

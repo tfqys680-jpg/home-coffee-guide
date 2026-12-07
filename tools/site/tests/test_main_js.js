@@ -539,6 +539,78 @@ test('実視聴で動画尺の50%に初めて届いたら video_engaged を1回'
   assert.equal(env.events('affiliate_impression')[0].video_state, 'manual_engaged');
 });
 
+test('自動で11秒見たあと、手動で再開してすぐクリックしても manual_started のまま', async () => {
+  const env = makeEnv(); env.run();
+  const v = env.video(':explainer');
+  env.intersect(v, 0.8); await flush();
+  env.advance(v, 11);
+  assert.equal(env.events('video_engaged')[0].manual_engaged, 'no');
+  v.pause(); env.click(env.button('video-explainer')); await flush();
+  env.click(env.link(END_PRODUCT));
+  assert.equal(env.events('affiliate_click')[0].video_state, 'manual_started');
+  assert.equal(env.events('video_manual_start').length, 1);
+  assert.equal(env.events('video_manual_engaged').length, 0);
+  env.advance(v, 9);
+  assert.equal(env.events('video_complete')[0].manual_engaged, 'no');
+
+  // 再視聴の手動分だけを足し、以前に自動で engaged が出ていても手動関与を別に送る。
+  env.click(env.button('video-explainer')); await flush();
+  env.advance(v, 1);
+  assert.equal(env.events('video_manual_engaged').length, 1);
+  const p = env.events('video_manual_engaged')[0];
+  assert.equal(p.play_origin, 'auto');
+  assert.equal(p.manual_engaged, 'yes');
+  assert.equal(p.measurement_version, 'coffee_v2');
+  assert.equal(p.article_id, 'coffee-grind-size-guide');
+  env.click(env.link(END_SEARCH));
+  assert.equal(env.events('affiliate_click')[1].video_state, 'manual_engaged');
+  env.advance(v, 12);
+  assert.equal(env.events('video_manual_engaged').length, 1);
+  assert.equal(env.events('video_engaged').length, 1);
+  assert.equal(env.events('video_manual_start').length, 1);
+});
+
+test('自動と手動の合計が50%を超えても手動視聴だけが50%未満なら手動関与ではない', async () => {
+  const env = makeEnv(); env.run();
+  const v = env.video(':explainer');
+  env.intersect(v, 0.8); await flush();
+  env.advance(v, 8);
+  v.pause(); env.click(env.button('video-explainer')); await flush();
+  env.advance(v, 2);
+  assert.equal(env.events('video_engaged')[0].manual_engaged, 'no');
+  assert.equal(env.events('video_manual_engaged').length, 0);
+  env.advance(v, 8);
+  assert.equal(env.events('video_manual_engaged').length, 1);
+  env.advance(v, 2);
+  assert.equal(env.events('video_complete')[0].manual_engaged, 'yes');
+});
+
+test('手動の後でも、停止から標準コントロールで再開した時間を手動視聴へ足さない', async () => {
+  const env = makeEnv(); env.run();
+  const v = env.video(':explainer');
+  env.click(env.button('video-explainer')); await flush();
+  env.advance(v, 2); v.pause();
+  env.nativePlay(v); env.advance(v, 10);
+  assert.equal(env.events('video_engaged')[0].manual_engaged, 'no');
+  assert.equal(env.events('video_manual_engaged').length, 0);
+  env.click(env.link(END_PRODUCT));
+  assert.equal(env.events('affiliate_click')[0].video_state, 'manual_started');
+});
+
+test('バッファ待ちや小さなシークで手動視聴のしきい値を超えない', async () => {
+  const env = makeEnv(); env.run();
+  const v = env.video(':explainer');
+  env.click(env.button('video-explainer')); await flush();
+  env.advance(v, 9.75);
+  v.dispatch('waiting'); env.tick(1000);
+  v.dispatch('playing');
+  // seeking が配信される頃にはフラグが落ちている場合も、飛ばした時間は数えない。
+  v.currentTime += 0.25; v.dispatch('seeking'); v.dispatch('seeked');
+  assert.equal(env.events('video_manual_engaged').length, 0);
+  env.advance(v, 0.25);
+  assert.equal(env.events('video_manual_engaged').length, 1);
+});
+
 test('停止中・非表示タブ・画面外の時間は実視聴に足さない', async () => {
   const env = makeEnv(); env.run();
   const v = env.video(':explainer');
@@ -575,7 +647,8 @@ test('終端へのシーク：video_complete は1回、watched_percent は実視
   const done = env.events('video_complete');
   assert.equal(done.length, 1);
   assert.ok(done[0].watched_percent <= 10, String(done[0].watched_percent));
-  assert.equal(done[0].manual_engaged, 'yes');
+  assert.equal(done[0].manual_engaged, 'no');
+  assert.equal(env.events('video_manual_engaged').length, 0);
   assert.equal(env.events('video_engaged').length, 0);
 });
 
@@ -644,8 +717,10 @@ test('購入・売上のイベントを送らず、すべてのイベントに c
   env.intersect(env.link(END_PRODUCT), 1); env.tick(1000);
   env.click(env.link(END_PRODUCT));
   env.click(env.link(MIDDLE_SEARCH));
+  v.pause(); env.click(env.button('video-explainer')); await flush();
+  env.advance(v, 10);
   const allowed = new Set(['article_view', 'affiliate_impression', 'affiliate_click', 'affiliate_first_click', 'article_affiliate_click',
-    'video_start', 'video_manual_start', 'video_engaged', 'video_complete']);
+    'video_start', 'video_manual_start', 'video_engaged', 'video_manual_engaged', 'video_complete']);
   for (const c of env.calls) {
     assert.equal(c.cmd, 'event');
     assert.ok(allowed.has(c.name), c.name);
@@ -653,5 +728,5 @@ test('購入・売上のイベントを送らず、すべてのイベントに c
     assert.equal(c.params.article_id, 'coffee-grind-size-guide', c.name);
     assert.ok(!('value' in c.params) && !('items' in c.params) && !('currency' in c.params), c.name);
   }
-  assert.deepEqual([...new Set(env.names())].sort(), [...allowed].filter((n) => n !== 'video_manual_start').sort());
+  assert.deepEqual([...new Set(env.names())].sort(), [...allowed].sort());
 });

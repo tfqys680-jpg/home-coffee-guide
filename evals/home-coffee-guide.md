@@ -108,6 +108,6 @@
 | 条件 | ○/× | 証拠 | 備考 |
 |---|---|---|---|
 | F7a ID設定 | ○ | `site.json` に GA4 測定ID・Amazon トラッキングID・楽天アフィリエイトID がある（2026-11-28 設定） | 設定済みであって、イベントの到達とは別 |
-| F7b ローカル挙動 | ○（このブランチ） | `test_main_js.js`（gtag をスタブして main.js を実行。32件）、`test_build.py` の計測属性のテスト、ヘッドレス Chromium（デスクトップ幅）で dataLayer の中身を確認 | iPhone Safari・実機のタップ・native controls の操作は未検証 |
+| F7b ローカル挙動 | ○（このブランチ） | `test_main_js.js`（gtag をスタブして main.js を実行。36件）、`test_build.py` の計測属性のテスト、ヘッドレス Chromium（デスクトップ幅）で dataLayer の中身を確認 | iPhone Safari・実機のタップ・native controls の操作は未検証 |
 | F7c GA4 受信 | 未検証 | DebugView・リアルタイム・探索での受信、カスタム定義の登録は未確認 | 公開後に運営者が README の手順で確認する。受信を確かめるまで F7 は保留 |
 | F7 | 保留 | — | 30日の判定は coffee_v2 の受信を確かめた日から数える |
