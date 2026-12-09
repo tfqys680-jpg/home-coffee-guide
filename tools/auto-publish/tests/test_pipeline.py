@@ -168,6 +168,36 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("保留(2026-11-11)", self.queue())
         self.check_site()
 
+    def prepare_retry(self, art):
+        q = self.site / "docs/auto-queue.csv"
+        lines = q.read_text(encoding="utf-8").splitlines()
+        lines[2] = lines[2].replace(",待機,", ",再審査待ち,")
+        q.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        path = self.site / "docs/retry-drafts" / f"{SLUGS[1]}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"slug": SLUGS[1], "article": art}, ensure_ascii=False), encoding="utf-8")
+
+    def test_retry_draft_has_priority_and_requires_review(self):
+        art = sample_article(2)
+        self.prepare_retry(art)
+        r = review(art)
+        del r["article"]
+        result = self.run_pipeline(1, {}, [r])
+        self.assertEqual(result["status"], "created", result)
+        self.assertEqual(result["slug"], SLUGS[1])
+        self.assertIn("公開(2026-11-11)", self.queue())
+        self.check_site()
+
+    def test_retry_draft_block_does_not_publish(self):
+        art = sample_article(2)
+        self.prepare_retry(art)
+        r = review(art, verdict="BLOCK")
+        del r["article"]
+        result = self.run_pipeline(1, {}, [r])
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertEqual(result["slug"], SLUGS[1])
+        self.assertFalse((self.site / "column" / SLUGS[1]).exists())
+
     def test_unknown_related_is_rejected(self):
         r = self.publish(1, related=["no-such-article"])
         self.assertEqual(r["status"], "blocked")
