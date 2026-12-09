@@ -190,9 +190,10 @@ def refill_queue(cfg):
 
 def pick_task(cfg, refill=True):
     header, rows = read_csv(cfg["queue_file"])
-    for r in rows:
-        if r[6] == "待機":
-            return dict(zip(header, r))
+    for status in ("再審査待ち", "待機"):
+        for r in rows:
+            if r[6] == status:
+                return dict(zip(header, r))
     if refill and refill_queue(cfg):
         return pick_task(cfg, refill=False)
     return None
@@ -361,9 +362,21 @@ def run():
     related_list = "\n".join(f"- {a['slug']}: {a['article']['title']}" for a in existing) or "（まだありません）"
     existing_desc = existing_text()
     writer_system = prompts.WRITER_SYSTEM.replace("__RELATED__", related_list).replace("__CATEGORIES__", categories_text())
-    article = ask_openai(writer_system, prompts.WRITER_USER.format(
-        theme=task["テーマ"], main_kw=task["主キーワード"], sub_kw=task["補助キーワード"],
-        reader=task["想定読者"], notes=task["備考"], existing=existing_desc, existing_headings=existing_headings(existing)))
+    if task["状態"] == "再審査待ち":
+        # 編集済み原稿も新規原稿と同じ出典取得・Claude通常審査・品質ゲートを通す。
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
+            raise PipelineError("再審査対象のslugが不正です")
+        draft_path = ROOT / "docs" / "retry-drafts" / f"{slug}.json"
+        if not draft_path.is_file():
+            raise PipelineError(f"再審査原稿がありません: {slug}")
+        draft = json.loads(draft_path.read_text(encoding="utf-8"))
+        if draft.get("slug") != slug or not isinstance(draft.get("article"), dict):
+            raise PipelineError(f"再審査原稿の形式が不正です: {slug}")
+        article = draft["article"]
+    else:
+        article = ask_openai(writer_system, prompts.WRITER_USER.format(
+            theme=task["テーマ"], main_kw=task["主キーワード"], sub_kw=task["補助キーワード"],
+            reader=task["想定読者"], notes=task["備考"], existing=existing_desc, existing_headings=existing_headings(existing)))
 
     fetched, issues, verdict, ymyl, review = {}, [], "BLOCK", task["YMYL区分"], {}
 
