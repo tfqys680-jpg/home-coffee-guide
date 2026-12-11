@@ -26,6 +26,7 @@ python3 tools/quality/article_quality.py --all
 
 echo "== pipeline tests =="
 python3 tools/auto-publish/tests/test_pipeline.py
+python3 tools/auto-publish/tests/test_http_retry.py
 
 echo "== build tests =="
 python3 tools/site/tests/test_build.py
