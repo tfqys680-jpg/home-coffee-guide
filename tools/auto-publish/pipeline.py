@@ -22,8 +22,10 @@ import json
 import os
 import re
 import sys
+import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -80,13 +82,42 @@ def parse_json(text):
     return json.loads(text[start:end + 1])
 
 
+# 一時的なエラー（混雑・ゲートウェイの不調・回線切れ）は待って再試行する。
+# 520・504 などで1回失敗しただけで自動公開が止まっていたため（2026-12-04・12-09）。
+HTTP_MAX_ATTEMPTS = 3
+HTTP_RETRY_WAITS = (30, 90)  # 1回目・2回目の失敗後に待つ秒数
+HTTP_RETRY_CODES = {408, 409, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529}
+
+
+def _retry_wait(attempt, ex=None):
+    wait = HTTP_RETRY_WAITS[min(attempt - 1, len(HTTP_RETRY_WAITS) - 1)]
+    after = ex.headers.get("Retry-After") if isinstance(ex, urllib.error.HTTPError) and ex.headers else None
+    if after and after.strip().isdigit():
+        wait = max(wait, min(int(after), 300))
+    return wait
+
+
 def http_post(url, headers, payload, timeout=900):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode())
-    except urllib.error.HTTPError as ex:
-        raise PipelineError(f"API error {ex.code}: {ex.read().decode()[:500]}") from ex
+    host = urllib.parse.urlsplit(url).netloc
+    data = json.dumps(payload).encode()
+    for attempt in range(1, HTTP_MAX_ATTEMPTS + 1):
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as ex:
+            detail = f"API error {ex.code} ({host}): {ex.read().decode(errors='replace')[:500]}"
+            if ex.code not in HTTP_RETRY_CODES or attempt == HTTP_MAX_ATTEMPTS:
+                raise PipelineError(detail + (f"（{attempt}回試行）" if attempt > 1 else "")) from ex
+            err = ex
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as ex:
+            detail = f"API connection error ({host}): {ex}"
+            if attempt == HTTP_MAX_ATTEMPTS:
+                raise PipelineError(f"{detail}（{attempt}回試行）") from ex
+            err = ex
+        wait = _retry_wait(attempt, err)
+        print(f"{detail.splitlines()[0]} → {wait}秒後に再試行（{attempt}/{HTTP_MAX_ATTEMPTS}）", file=sys.stderr)
+        time.sleep(wait)
 
 
 def require_env(name):
