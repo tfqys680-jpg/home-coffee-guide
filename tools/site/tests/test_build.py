@@ -155,6 +155,103 @@ class BuildTest(unittest.TestCase):
         self.assertIn('<span class="shop-mini-label">テスト社 テストミル</span>', page)
         self.assert_check_ok()
 
+    # ------------------------------------------------ GA4 計測（coffee_v2）の属性
+    def shop_anchors(self, page):
+        return [dict(re.findall(r'(data-[a-z-]+|href|rel|target)="([^"]*)"', t))
+                for t in re.findall(r'<a [^>]*data-shop="[^"]*"[^>]*>', page)]
+
+    def measured_article(self):
+        art = sample_article()
+        art["products"] = [{"id": "test-mill-tm-1", "name": "テストミル", "maker": "テスト社", "model": "TM-1", "facts": ["臼式の手挽きミル"],
+                            "fit": "器具ごとに挽き目を切り替えたい人向けの手挽きの例です。", "query": "テスト社 テストミル TM-1",
+                            "checked": "2026-11-28", "source": {"title": "テスト社：テストミル", "url": "https://www.example.co.jp/mill"}}]
+        for i, it in enumerate(art["shopping"]):
+            it["id"] = f"test-search-{i}"
+        return art
+
+    def test_shop_links_carry_stable_measurement_ids_in_middle_and_end(self):
+        art = self.measured_article()
+        self.add_article(article=art)
+        self.set_site(affiliate={"amazon_tag": "coffeetest-22", "rakuten_affiliate_id": ""})
+        self.build()
+        page = self.page(f"column/{SLUG}/index.html")
+        self.assertIn(f'<article class="article" data-article-id="{SLUG}">', page)
+        anchors = self.shop_anchors(page)
+        n_items = len(art["shopping"]) + 1
+        self.assertEqual(len(anchors), n_items * 2 * 2)  # 中ほど・末尾 × Amazon・楽天
+        ids = [a["data-link-id"] for a in anchors]
+        self.assertEqual(len(ids), len(set(ids)))
+        for a in anchors:
+            self.assertEqual(a["data-link-id"], f'{a["data-slot"]}:{a["data-content-item-id"]}:{a["data-shop"]}')
+            self.assertEqual(a["target"], "_blank")
+            self.assertEqual(a["rel"], "sponsored noopener")
+        by_id = {a["data-link-id"]: a for a in anchors}
+        # 既存の placement は互換のまま（中ほどの商品例 product・種類検索 middle、末尾は end）、種別は末尾でも保つ
+        self.assertEqual(by_id["middle:product:test-mill-tm-1:amazon"]["data-placement"], "product")
+        self.assertEqual(by_id["middle:search:test-search-0:amazon"]["data-placement"], "middle")
+        self.assertEqual(by_id["end:product:test-mill-tm-1:rakuten"]["data-placement"], "end")
+        self.assertEqual(by_id["end:product:test-mill-tm-1:rakuten"]["data-item-type"], "product")
+        self.assertEqual(by_id["end:search:test-search-1:amazon"]["data-item-type"], "category_search")
+        self.assertEqual(by_id["end:product:test-mill-tm-1:amazon"]["data-item"], "テスト社 テストミル")
+        # 並べ替え・表示文の変更で ID が変わらない
+        art["shopping"].reverse()
+        art["shopping"][0]["label"] = "表示名だけを変えた検索リンク"
+        self.add_article(article=art)
+        self.build()
+        after = {a["data-link-id"] for a in self.shop_anchors(self.page(f"column/{SLUG}/index.html"))}
+        self.assertEqual(after, set(ids))
+        self.assert_check_ok()
+
+    def test_videos_are_measured_separately_from_autoplay(self):
+        self.add_article()
+        self.build()
+        page = self.page(f"column/{SLUG}/index.html")
+        self.assertRegex(page, rf'<video controls muted playsinline preload="none" id="video-explainer" [^>]*data-play-in-view data-analytics-video="{SLUG}:explainer"')
+        self.assertIn('<button type="button" class="video-play" data-video-play="video-explainer" aria-controls="video-explainer">', page)
+
+    def test_shopping_without_id_falls_back_to_query_hash(self):
+        art = sample_article()
+        self.add_article(article=art)
+        self.build()
+        anchors = self.shop_anchors(self.page(f"column/{SLUG}/index.html"))
+        self.assertTrue(all(re.fullmatch(r"search:q-[0-9a-f]{10}", a["data-content-item-id"]) for a in anchors))
+        self.assert_check_ok()
+
+    def build_fails(self, text):
+        p = subprocess.run([sys.executable, str(self.site / "tools/site/build.py")], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn(text, p.stdout + p.stderr)
+
+    def test_invalid_or_duplicate_measurement_ids_stop_the_build(self):
+        for bad in ("Has Space", "a", "UPPER", "-x", 3):
+            art = self.measured_article()
+            art["shopping"][0]["id"] = bad
+            self.add_article(article=art)
+            self.build_fails("半角英小文字")
+        art = self.measured_article()
+        art["shopping"][1]["id"] = art["shopping"][0]["id"]
+        self.add_article(article=art)
+        self.build_fails("記事内で重複")
+
+    def test_same_product_id_must_mean_the_same_product_across_articles(self):
+        art = self.measured_article()
+        self.add_article(article=art)
+        other = json.loads((self.site / f"content/articles/{SLUG}.json").read_text(encoding="utf-8"))
+        other["slug"] = SLUG + "-2"
+        other["article"]["products"][0]["name"] = "別のミル"
+        (self.site / f"content/articles/{SLUG}-2.json").write_text(json.dumps(other, ensure_ascii=False), encoding="utf-8")
+        self.build_fails("別の商品")
+
+    def test_check_rejects_missing_or_duplicate_link_ids(self):
+        self.add_article(article=self.measured_article())
+        self.build()
+        path = self.site / f"column/{SLUG}/index.html"
+        page = path.read_text(encoding="utf-8")
+        path.write_text(page.replace("data-link-id=\"end:", "data-link-id=\"middle:", 1), encoding="utf-8")
+        self.assert_check_fails("計測属性")
+        path.write_text(page.replace(f'data-analytics-video="{SLUG}:explainer"', ""), encoding="utf-8")
+        self.assert_check_fails("video_id")
+
     def test_media_and_shop_are_required_on_article_pages(self):
         self.add_article()
         self.build()
@@ -498,6 +595,36 @@ class BuildTest(unittest.TestCase):
                                    "photos": [{"src": src, "alt": "", "width": 800, "height": 600}]})
         self.build()
         self.assert_check_fails("alt がない")
+
+
+class PublishedMeasurementTest(unittest.TestCase):
+    """リポジトリの生成済みHTML（本番の記事）の計測属性。"""
+
+    def test_every_article_has_stable_ids_for_links_and_videos(self):
+        for jp in sorted((REPO / "content/articles").glob("*.json")):
+            item = json.loads(jp.read_text(encoding="utf-8"))
+            a, slug = item["article"], item["slug"]
+            page = (REPO / f"column/{slug}/index.html").read_text(encoding="utf-8")
+            self.assertIn(f'data-article-id="{slug}"', page)
+            self.assertIn(f'data-play-in-view data-analytics-video="{slug}:explainer"', page)
+            tags = re.findall(r'<a [^>]*data-shop="[^"]*"[^>]*>', page)
+            ids = [re.search(r'data-link-id="([^"]*)"', t).group(1) for t in tags]
+            self.assertEqual(len(ids), len(set(ids)), slug)
+            expected = set()
+            for kind, key, prefix in (("product", "products", "product"), ("category_search", "shopping", "search")):
+                for it in a.get(key) or []:
+                    self.assertIn("id", it, f"{slug}: {key} に固定の id がない")  # 公開中の記事は検索語の変更でIDが変わらないよう固定
+                    for slot in ("middle", "end"):
+                        for shop in ("amazon", "rakuten"):
+                            expected.add(f"{slot}:{prefix}:{it['id']}:{shop}")
+            self.assertEqual(set(ids), expected, slug)
+
+    def test_manual_only_video_is_measured_without_autoplay(self):
+        page = (REPO / "column/hand-drip-taste-adjustment/index.html").read_text(encoding="utf-8")
+        tag = re.search(r'<video controls playsinline preload="none" id="video-brew-demo"[^>]*>', page).group(0)
+        self.assertIn('data-analytics-video="hand-drip-taste-adjustment:brew-demo"', tag)
+        self.assertNotIn("data-play-in-view", tag)
+        self.assertIn('data-video-play="video-brew-demo"', page)
 
 
 if __name__ == "__main__":

@@ -31,5 +31,9 @@ python3 tools/auto-publish/tests/test_http_retry.py
 echo "== build tests =="
 python3 tools/site/tests/test_build.py
 
+echo "== GA4 measurement (js/main.js) tests =="
+# Node 18 以上の標準機能だけで動く（依存パッケージなし）。GitHub Actions の ubuntu-latest には Node が入っている
+node tools/site/tests/test_main_js.js
+
 echo "== quality gate tests =="
 python3 tools/quality/tests/test_quality.py

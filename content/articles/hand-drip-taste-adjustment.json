@@ -307,16 +307,19 @@
     },
     "shopping": [
       {
+        "id": "gooseneck-drip-kettle",
         "label": "注ぎ口が細いドリップケトル",
         "query": "ドリップケトル 細口",
         "reason": "注ぐ速さだけを変えて比べたいときの候補です。容量と、使っているコンロやIHに対応しているかを確かめて選びます。"
       },
       {
+        "id": "cone-paper-filter",
         "label": "ドリッパーの形に合うペーパーフィルター",
         "query": "コーヒーフィルター 円すい",
         "reason": "器具に合う紙を基準にすると、挽き目や注ぎ方だけを変えて比べやすくなります。円すい形か台形かを、使っているドリッパーに合わせます。"
       },
       {
+        "id": "ceramic-coffee-filter",
         "label": "紙を使わないセラミックフィルター",
         "query": "セラミック コーヒーフィルター",
         "reason": "紙の代わりに本体で粉をこす方式です [7][8]。推奨の挽き目と洗い方を確認してから選びます [8][9]。"
@@ -324,6 +327,7 @@
     ],
     "products": [
       {
+        "id": "hario-vkbr-120-hsv",
         "name": "V60ドリップケトル・ヴォーノ",
         "maker": "HARIO",
         "model": "VKBR-120-HSV",
@@ -340,6 +344,7 @@
         "checked": "2026-11-28"
       },
       {
+        "id": "hario-vcf-02-100w",
         "name": "V60用ペーパーフィルター02",
         "maker": "HARIO",
         "model": "VCF-02-100W",
@@ -356,6 +361,7 @@
         "checked": "2026-11-28"
       },
       {
+        "id": "loca-ceramic-filter",
         "name": "LOCA セラミックフィルター",
         "maker": "LOCA",
         "model": "",

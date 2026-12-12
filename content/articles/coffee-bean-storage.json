@@ -410,16 +410,19 @@
   },
   "shopping": [
    {
+    "id": "airtight-lightproof-canister",
     "label": "光を通さない密閉キャニスター",
     "query": "コーヒー キャニスター 密閉 遮光",
     "reason": "開封した豆は、不透明な密閉容器に移して暗く涼しい場所に置くのが基本です [1]。透明な瓶より、光を通さない容器を探すと条件に合わせやすくなります。"
    },
    {
+    "id": "freezer-storage-bag",
     "label": "冷凍用に小分けできる保存袋",
     "query": "コーヒー豆 保存袋 冷凍",
     "reason": "冷凍した豆は、一度に取り出すのを1週間分までにする目安があります [1]。使う分ずつ分けて入れられる袋だと、残りを冷凍庫へすぐ戻せます。"
    },
    {
+    "id": "small-pack-coffee-beans",
     "label": "使い切りやすい少量のコーヒー豆",
     "query": "コーヒー豆 少量",
     "reason": "常温の豆の鮮度の目安は、開封後1〜3週間です [1]。その間に飲み切れる量の袋を選ぶと、目安の範囲で使い切れます。"
@@ -427,6 +430,7 @@
   ],
   "products": [
    {
+    "id": "fellow-atmos-vacuum-canister",
     "name": "アトモス バキュームキャニスター（ステンレス）",
     "maker": "Fellow",
     "model": "Atmos Vacuum Canister",
@@ -444,6 +448,7 @@
     "checked": "2026-11-28"
    },
    {
+    "id": "ziploc-freezer-bag",
     "name": "ジップロック フリーザーバッグ",
     "maker": "旭化成ホームプロダクツ",
     "model": "",
