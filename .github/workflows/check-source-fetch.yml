@@ -1,0 +1,14 @@
+name: check-source-fetch-20261225
+# 出典ページを Actions から取得できるかの確認（AI・シークレットは使わない。確認後にブランチごと消す）
+on:
+  push:
+    branches: [check/source-fetch-20261225]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 check_source_fetch.py
