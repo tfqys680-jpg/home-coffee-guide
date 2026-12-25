@@ -1,0 +1,26 @@
+{
+  "quality": {
+    "pass": true,
+    "errors": [],
+    "warnings": [],
+    "metrics": {
+      "informative_tables": 2,
+      "duplicate_sentences": 0,
+      "filler_per_1000": 0,
+      "hedge_per_1000": 0,
+      "keyword_max_per_1000": 0.9,
+      "uncited_numbers": 0,
+      "citations": 73,
+      "cited_units": 34,
+      "sources_cited": 5,
+      "unanchored_h2": 0,
+      "same_sentences": 0,
+      "near_sentence_share": 0,
+      "number_overlap": 0.03,
+      "max_similarity": 0.092,
+      "chars": 5307
+    }
+  },
+  "validation_errors": [],
+  "coverage_errors": []
+}

@@ -1,0 +1,37 @@
+{
+  "pass": false,
+  "candidate_sha256": "c072b5317351e828fa2574154ff71280d9c52f817312c9acc26b0cd48ceda212",
+  "verdict": "REVISE",
+  "errors": [
+    "既存の通常審査上限内に独立PASSとならなかった"
+  ],
+  "rounds": 2,
+  "sources": [
+    {
+      "url": "https://mystyle.ucc.co.jp/magazine/a_1033/",
+      "verified": true,
+      "text_chars": 9248
+    },
+    {
+      "url": "https://www.delonghi.com/en-us/faqs/What-is-the-difference-between-the-De%E2%80%99Longhi-coffee-grinders/a/53643",
+      "verified": true,
+      "text_chars": 2809
+    },
+    {
+      "url": "https://www.melitta.co.jp/enjoyment/how_to/grinder/",
+      "verified": true,
+      "text_chars": 3865
+    },
+    {
+      "url": "https://shop.hariocorp.co.jp/products/mss-1tb",
+      "verified": true,
+      "text_chars": 5172
+    },
+    {
+      "url": "https://www.kalita.co.jp/products/set/1987",
+      "verified": true,
+      "text_chars": 1770
+    }
+  ],
+  "reviewed_article_sha256": "fdd4c63b320f2d89065350769986e6239d9e6e58665c4a27c070eb27cbc69c53"
+}
