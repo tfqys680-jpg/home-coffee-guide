@@ -12,4 +12,6 @@ done
 touch "$dest/.nojekyll"
 
 # Apply the move only to the Pages artifact. Preserve original content and URLs.
-python3 tools/site/move_to_365story.py "$dest"
+if [[ "$(basename -- "$dest")" == "_site" ]]; then
+  python3 tools/site/move_to_365story.py "$dest"
+fi
